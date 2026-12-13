@@ -8,6 +8,8 @@ import os
 import tempfile
 import uuid
 import json
+import math
+import re
 import shutil
 import subprocess
 import sys
@@ -81,6 +83,37 @@ class FreeFEMSimulator(SimulatorInterface):
                         template_name = file.replace('.edp', '')
                         self.supported_templates.append(template_name)
     
+    def _runtime_env(self) -> Dict[str, str]:
+        run_env = dict(os.environ)
+        executable = shutil.which(self.executable_path) or self.executable_path
+        prefixes = [os.path.dirname(os.path.dirname(os.path.realpath(executable)))]
+        if run_env.get("CONDA_PREFIX"):
+            prefixes.append(run_env["CONDA_PREFIX"])
+
+        include_paths = []
+        for prefix in dict.fromkeys(prefixes):
+            ff_root = os.path.join(prefix, "lib", "ff++")
+            if not os.path.isdir(ff_root):
+                continue
+            for version in sorted(os.listdir(ff_root), reverse=True):
+                idp_path = os.path.join(ff_root, version, "idp")
+                if os.path.isfile(os.path.join(idp_path, "getARGV.idp")):
+                    include_paths.append(idp_path)
+                # Preserve the existing Conda plugin path behavior.
+                if prefix == run_env.get("CONDA_PREFIX"):
+                    lib_path = os.path.join(ff_root, version, "lib")
+                    if os.path.isdir(lib_path):
+                        current = run_env.get("FF_LOADPATH", "")
+                        run_env["FF_LOADPATH"] = os.pathsep.join(
+                            dict.fromkeys(filter(None, [current, lib_path]))
+                        )
+        current = run_env.get("FF_INCLUDEPATH", "")
+        if include_paths:
+            run_env["FF_INCLUDEPATH"] = os.pathsep.join(
+                dict.fromkeys(filter(None, [current, *include_paths]))
+            )
+        return run_env
+
     def run_simulation(self, template_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """运行FreeFEM仿真"""
         import subprocess
@@ -142,23 +175,7 @@ class FreeFEMSimulator(SimulatorInterface):
                         continue
                     cmd.extend([f'-{k}', str(v)])
 
-            run_env = dict(os.environ)
-            conda_prefix = run_env.get("CONDA_PREFIX")
-            if conda_prefix:
-                ff_root = os.path.join(conda_prefix, "lib", "ff++")
-                if os.path.isdir(ff_root):
-                    versions = [d for d in os.listdir(ff_root) if os.path.isdir(os.path.join(ff_root, d))]
-                    versions.sort(reverse=True)
-                    if versions:
-                        ver = versions[0]
-                        lib_path = os.path.join(ff_root, ver, "lib")
-                        idp_path = os.path.join(ff_root, ver, "idp")
-                        if os.path.isdir(lib_path):
-                            cur = run_env.get("FF_LOADPATH", "")
-                            run_env["FF_LOADPATH"] = (cur + os.pathsep if cur else "") + lib_path
-                        if os.path.isdir(idp_path):
-                            cur = run_env.get("FF_INCLUDEPATH", "")
-                            run_env["FF_INCLUDEPATH"] = (cur + os.pathsep if cur else "") + idp_path
+            run_env = self._runtime_env()
 
             subprocess.run(cmd, capture_output=True, text=True, check=True, env=run_env, timeout=timeout_s)
             
@@ -889,6 +906,32 @@ class CORCAXenonSimulator(SimulatorInterface):
                 if file.endswith(".json"):
                     self.supported_templates.append(file[:-5])
 
+    @staticmethod
+    def _parse_xenon_output(content: str) -> Dict[str, float]:
+        fields = {
+            "keff": "Effective_Increment_Factor",
+            "AO": "AO",
+            "DI": "DI",
+            "boron_concentration": "Boron_Concentration",
+            "rod_position": "Rod_Position",
+            "FDH": "FDH",
+            "FQ": "FQ",
+        }
+        values = {}
+        for name, tag in fields.items():
+            matches = re.findall(
+                rf"@{tag}_BEG\s*(.*?)\s*@{tag}_END",
+                content,
+                flags=re.DOTALL,
+            )
+            if not matches:
+                raise ValueError(f"Missing xenon output metric: {name}")
+            value = float(matches[-1].strip())
+            if not math.isfinite(value):
+                raise ValueError(f"Non-finite xenon output metric: {name}")
+            values[name] = value
+        return values
+
     def run_simulation(self, template_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
         import shutil
         import subprocess
@@ -909,7 +952,9 @@ class CORCAXenonSimulator(SimulatorInterface):
 
         try:
             lines = []
-            steps = params.get("xenon_steps", 1)
+            steps = int(round(float(params.get("xenon_steps", 1))))
+            if not 1 <= steps <= 10:
+                return {"error": f"xenon_steps out of range: {steps}", "success": False}
             for i in range(1, steps + 1):
                 lines.append(f"XENON STEP{i} : {params.get(f'step_{i}', 1.00)};\n")
                 lines.append(f"CHANGE STATE CHOICE{i} : {params.get(f'change_state_{i}', 'True')};\n")
@@ -926,12 +971,17 @@ class CORCAXenonSimulator(SimulatorInterface):
                 
             run_env = dict(os.environ)
             run_env["LPD"] = self.lpd
+            output_path = os.path.join(self.lpd, "result", "SimuOutXenon.out")
+            previous_mtime = os.stat(output_path).st_mtime_ns if os.path.exists(output_path) else None
 
             result = subprocess.run(cmd, capture_output=True, text=True, env=run_env, cwd=os.path.join(self.lpd, "apply"))
             if result.returncode != 0:
                 return {"error": result.stderr or result.stdout or "exec_pre_xenon execution failed", "success": False}
-            
-            return {"success": True, "keff": 1.0, "xenon_finished": steps}
+            if not os.path.isfile(output_path) or os.stat(output_path).st_mtime_ns == previous_mtime:
+                return {"error": "Fresh xenon output not found", "success": False}
+            with open(output_path, "r", encoding="utf-8") as output:
+                metrics = self._parse_xenon_output(output.read())
+            return {"success": True, "xenon_finished": steps, **metrics}
 
         except Exception as e:
             return {"error": str(e), "success": False}
@@ -955,7 +1005,7 @@ class CORCAXenonSimulator(SimulatorInterface):
         return {}
 
     def get_template_outputs(self, template_name: str) -> List[str]:
-        return ["keff"]
+        return ["keff", "AO", "DI", "boron_concentration", "rod_position", "FDH", "FQ", "xenon_finished"]
 
     def validate_template(self, template_name: str) -> bool:
         return True

@@ -1,0 +1,9 @@
+{
+  "results/expansion_20260918/ex_optimcontrol_inverse_v1_pool9_r3": "All FreeFEM evaluations crashed; missing getARGV.idp.",
+  "results/expansion_20260918/ex_optimcontrol_inverse_v2_balance": "All FreeFEM evaluations crashed; missing getARGV.idp.",
+  "results/expansion_20260918/ex_vi_obstacle_v1_pool9_r3": "All FreeFEM evaluations crashed; missing getARGV.idp.",
+  "results/expansion_20260918/ex_vi_obstacle_v2_balance": "All FreeFEM evaluations crashed; missing getARGV.idp.",
+  "results/expansion_20260918/corca_state_v1_pool9_r3": "Shard 02 incomplete: 14/27 runs for one instance and no stats.json.",
+  "results/expansion_20261110/ex_optimcontrol_inverse_v2_balance": "Interrupted pilot: SciPy-DE exceeded the 30-evaluation budget (43 evaluations).",
+  "results/expansion_20261110/ex_vi_obstacle_v2_balance": "Interrupted pilot: SciPy-DE exceeded the 30-evaluation budget (43 evaluations)."
+}

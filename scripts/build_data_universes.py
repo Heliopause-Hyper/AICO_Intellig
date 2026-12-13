@@ -11,6 +11,7 @@ CURATED_DIR = os.path.join(REPO_ROOT, "results", "curated_datasets")
 UNIVERSES_DIR = os.path.join(CURATED_DIR, "universes")
 INDEX_PATH = os.path.join(CURATED_DIR, "index.csv")
 EXPORT_SUMMARY_PATH = os.path.join(CURATED_DIR, "export_summary.json")
+QUALITY_EXCLUSIONS_PATH = os.path.join(REPO_ROOT, "training", "experiment_quality_exclusions.json")
 TABLES = {
     "instances": os.path.join(CURATED_DIR, "instances.jsonl"),
     "run_summaries": os.path.join(CURATED_DIR, "run_summaries.jsonl"),
@@ -89,7 +90,7 @@ def is_substantive(row: Dict[str, str]) -> bool:
     )
 
 
-def include_training(row: Dict[str, str]) -> Dict[str, object]:
+def include_training(row: Dict[str, str], quality_exclusions: Dict[str, str] = None) -> Dict[str, object]:
     path = row["path"]
     name = basename(path)
     reasons: List[str] = []
@@ -101,11 +102,13 @@ def include_training(row: Dict[str, str]) -> Dict[str, object]:
         reasons.append("Small CORCA sanity-check directory.")
     if contains_any(name, ("smoke", "probe")):
         reasons.append("Smoke/probe dataset.")
+    if path in (quality_exclusions or {}):
+        reasons.append("Quality exclusion: " + quality_exclusions[path])
     include = not reasons
     return {"include": include, "reasons": reasons or ["Substantive experiment or training view."]}
 
 
-def include_paper(row: Dict[str, str], bad_experiments: Set[str]) -> Dict[str, object]:
+def include_paper(row: Dict[str, str], bad_experiments: Set[str], quality_exclusions: Dict[str, str] = None) -> Dict[str, object]:
     path = row["path"]
     name = basename(path)
     reasons: List[str] = []
@@ -119,16 +122,18 @@ def include_paper(row: Dict[str, str], bad_experiments: Set[str]) -> Dict[str, o
         reasons.append("Smoke/probe dataset.")
     if path in bad_experiments:
         reasons.append("Contains malformed JSONL rows in current archive.")
+    if path in (quality_exclusions or {}):
+        reasons.append("Quality exclusion: " + quality_exclusions[path])
     include = not reasons
     return {"include": include, "reasons": reasons or ["Stable experiment with canonical run summaries."]}
 
 
-def build_assignments(rows: List[Dict[str, str]], bad_experiments: Set[str]) -> List[Dict[str, object]]:
+def build_assignments(rows: List[Dict[str, str]], bad_experiments: Set[str], quality_exclusions: Dict[str, str] = None) -> List[Dict[str, object]]:
     assignments = []
     for row in rows:
         path = row["path"]
-        training = include_training(row)
-        paper = include_paper(row, bad_experiments)
+        training = include_training(row, quality_exclusions)
+        paper = include_paper(row, bad_experiments, quality_exclusions)
         assignments.append(
             {
                 **row,
@@ -252,12 +257,14 @@ def main() -> None:
     ]
     exp_paths = [row["path"] for row in rows]
     bad_experiments = bad_experiments_from_summary(export_summary, exp_paths)
-    assignments = build_assignments(rows, bad_experiments)
+    quality_exclusions = read_json(QUALITY_EXCLUSIONS_PATH)
+    assignments = build_assignments(rows, bad_experiments, quality_exclusions)
     assignments_path = write_assignments(assignments)
     summary = {
         "generated_at": utc_now(),
         "assignments_path": os.path.relpath(assignments_path, REPO_ROOT).replace(os.sep, "/"),
         "bad_experiments": sorted(bad_experiments),
+        "quality_exclusions": quality_exclusions,
         "universes": {},
     }
     for universe in UNIVERSES:

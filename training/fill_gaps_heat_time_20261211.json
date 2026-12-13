@@ -1,0 +1,29 @@
+{
+  "auto": true,
+  "auto_mode": "ex_heat_time_family_v1",
+  "heat_time_family_count": 40,
+  "heat_time_family_seed": 20261211,
+  "heat_time_family_task_catalog": [
+    {"name": "calib_u_mean_4d", "objective_type": "target_matching", "task_type": "calibration", "metric": "u_mean", "dim_choices": [4], "target_range": [26.0, 40.0], "weight": 0.16},
+    {"name": "calib_u_max_4d", "objective_type": "target_matching", "task_type": "calibration", "metric": "u_max", "dim_choices": [4], "target_range": [28.0, 48.0], "weight": 0.16},
+    {"name": "min_cpu_4d", "objective_type": "min", "task_type": "design_optimization", "metric": "cpu", "dim_choices": [4], "weight": 0.16},
+    {"name": "max_u_mean_4d", "objective_type": "max", "task_type": "design_optimization", "metric": "u_mean", "dim_choices": [4], "weight": 0.16},
+    {"name": "min_cpu_3d_constr", "objective_type": "min", "task_type": "design_optimization", "metric": "cpu", "dim_choices": [3], "constraints": [{"metric": "u_mean", "type": "<=", "value_range": [30.0, 38.0], "penalty_weight": 1200.0}], "weight": 0.18},
+    {"name": "max_u_mean_3d_constr", "objective_type": "max", "task_type": "design_optimization", "metric": "u_mean", "dim_choices": [3], "constraints": [{"metric": "u_max", "type": "<=", "value_range": [36.0, 44.0], "penalty_weight": 1200.0}], "weight": 0.18}
+  ],
+  "resume": true,
+  "stable_instance_ids": true,
+  "budget": {"max_iterations": 30, "time_limit_s": 90.0},
+  "seeds": [0, 1, 2],
+  "candidates": [
+    {"optimizer": "SciPy", "method": "DE"},
+    {"optimizer": "SciPy", "method": "Powell"},
+    {"optimizer": "SciPy", "method": "Nelder-Mead"},
+    {"optimizer": "Optuna", "method": "TPE"},
+    {"optimizer": "Optuna", "method": "CMA-ES"},
+    {"optimizer": "Hyperopt", "method": "TPE"},
+    {"optimizer": "Hyperopt", "method": "Random"},
+    {"optimizer": "Nevergrad", "method": "NGOpt"},
+    {"optimizer": "Nevergrad", "method": "PSO"}
+  ]
+}

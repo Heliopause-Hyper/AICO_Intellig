@@ -1,0 +1,25 @@
+{
+  "auto": true,
+  "resume": false,
+  "stable_instance_ids": true,
+  "budget": {
+    "max_iterations": 20,
+    "time_limit_s": 30.0
+  },
+  "seeds": [0],
+  "candidates": [
+    {"optimizer": "SciPy", "method": "Nelder-Mead"},
+    {"optimizer": "SciPy", "method": "Powell"}
+  ],
+  "auto_seed": 11,
+  "auto_instances_per_problem": 2,
+  "auto_opt_param_sizes": [1, 2, 3],
+  "auto_include_problem_types": ["ex_vi_obstacle", "ex_optimcontrol_inverse"],
+  "auto_include_corca": false,
+  "auto_exhaustive_small_param_limit": 6,
+  "auto_target_variants": [
+    {"err_target": 0.05, "J_target": 0.1},
+    {"u_max_target": 1.0, "u_l2_target": 0.5}
+  ],
+  "auto_max_total_instances": 4
+}

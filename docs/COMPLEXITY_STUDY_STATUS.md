@@ -2,6 +2,7 @@
 
 Read first:
 - `instruction/AICO_复杂度研究计划_2026-09-14.md`
+- `instruction/AICO_shared_subspace_命题草稿_2026-09-17.md`
 - `instruction/AICO_Intellig_相关工作调研_2026-09-13.md`
 - `instruction/AICO_v4核验_2026-09-15.md`
 - `instruction/AICO_大规模扩跑补强_2026-09-15.md`
@@ -87,6 +88,12 @@ Latest repaired update (`2026-09-16`):
 - the new platform ablation shows that the old `~0.006` floor is not purely a structure-estimation limit; anchor and search-radius choices create much of the observed plateau
 - the new mismatch-plus-noise sweep confirms that moderate history noise and moderate misspecification do not erase the transfer gain, but angle effects are not yet monotone enough for a clean boundary claim
 
+Protocol alignment next:
+- the current repaired `v4` result files still reflect the `0.05 -> 1.6` random-direction step grid; since the follow-up audit found additional gains at `3.2`, the next strict-`v4` rerun should treat `3.2` as part of the required tuning range
+- a quick strict-`v4` `d=256` audit with the expanded `0.05 -> 3.2` grid already re-selects `3.2` for both scratch and history-init random-direction baselines and improves their mean regret to `0.1842` and `0.1760`, respectively, while estimated subspace stays at `0.0066`
+- the current history-noise experiment adds Gaussian perturbations to history gradient estimates before subspace estimation, so it supports a statement about structure-estimation sensitivity, not yet a full noisy-simulator query-complexity claim
+- the current mismatch-plus-noise experiment is best read as auxiliary evidence because it inherits the older mismatch-`v2` style setup rather than the strict `v4` fair-comparison protocol
+
 Conclusions:
 - shared subspace strongly beats scratch in the controlled synthetic setting
 - history cost vs downstream gain already shows a frontier
@@ -115,8 +122,11 @@ Important limits:
 - `v4` fixes the key `v3` protocol issues and remains strong in higher dimensions, but it still uses a controlled synthetic family and a limited set of no-history baselines
 - the xlarge sweeps reduce small-sample uncertainty, but they still stay within one shared-subspace synthetic family rather than testing broad out-of-distribution generalization
 - the repaired random-direction baselines are stronger than before, so pre-`2026-09-16` gap magnitudes should not be cited as the current canonical effect sizes
+- the current repaired `v4` canonical numbers still come from a step-search grid capped at `1.6`; because a follow-up audit found further gains at `3.2`, the next fair baseline rerun should include that value explicitly
 - the platform ablation shows that the old `~0.006` plateau must not be read as “structure learning has reached the intrinsic optimum”; part of that floor is optimizer-side
+- the history-noise sweep perturbs history gradient estimates before SVD and therefore should not be cited as a direct noisy-query complexity experiment
 - the mismatch-plus-noise sweep is encouraging, but the angle response is not monotone enough yet to support a sharp misspecification law
+- the mismatch-plus-noise sweep also uses an older mismatch-`v2` style pipeline, so it should be treated as auxiliary robustness evidence rather than as a strict-`v4` protocol result
 - real archive evidence is now event-level for the five follow-up families, but those families remain low-dimensional (`1` to `4` observed coordinates) and therefore cannot carry a `d=64` or `d=256` real-task claim
 - `sns_v3` has a localized archive gap in `results/sns_v3_full_240_m30_t90_r3_more1`, so it should not yet be treated as a fully clean event-level benchmark
 

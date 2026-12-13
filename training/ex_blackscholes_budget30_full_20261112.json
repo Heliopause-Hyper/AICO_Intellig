@@ -1,0 +1,25 @@
+{
+  "auto": true,
+  "auto_mode": "ex_blackscholes2d_family_v1",
+  "blackscholes_family_count": 1200,
+  "blackscholes_family_seed": 211,
+  "resume": true,
+  "stable_instance_ids": true,
+  "shard_count": 4,
+  "budget": {
+    "max_iterations": 30,
+    "time_limit_s": 90.0
+  },
+  "seeds": [0, 1, 2],
+  "candidates": [
+    {"optimizer": "SciPy", "method": "DE"},
+    {"optimizer": "SciPy", "method": "Powell"},
+    {"optimizer": "SciPy", "method": "Nelder-Mead"},
+    {"optimizer": "Optuna", "method": "TPE"},
+    {"optimizer": "Optuna", "method": "CMA-ES"},
+    {"optimizer": "Hyperopt", "method": "TPE"},
+    {"optimizer": "Hyperopt", "method": "Random"},
+    {"optimizer": "Nevergrad", "method": "NGOpt"},
+    {"optimizer": "Nevergrad", "method": "PSO"}
+  ]
+}

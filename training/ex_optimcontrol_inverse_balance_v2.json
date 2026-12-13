@@ -1,0 +1,37 @@
+{
+  "auto": true,
+  "resume": true,
+  "stable_instance_ids": true,
+  "budget": {
+    "max_iterations": 30,
+    "time_limit_s": 90.0
+  },
+  "seeds": [0, 1, 2],
+  "candidates": [
+    {"optimizer": "SciPy", "method": "DE"},
+    {"optimizer": "SciPy", "method": "Powell"},
+    {"optimizer": "SciPy", "method": "Nelder-Mead"},
+    {"optimizer": "Optuna", "method": "TPE"},
+    {"optimizer": "Optuna", "method": "CMA-ES"},
+    {"optimizer": "Hyperopt", "method": "TPE"},
+    {"optimizer": "Hyperopt", "method": "Random"},
+    {"optimizer": "Nevergrad", "method": "NGOpt"},
+    {"optimizer": "Nevergrad", "method": "PSO"}
+  ],
+  "auto_seed": 17,
+  "auto_instances_per_problem": 180,
+  "auto_opt_param_sizes": [1, 2, 3],
+  "auto_include_problem_types": ["ex_optimcontrol_inverse"],
+  "auto_exclude_problem_types": ["colorbar"],
+  "auto_include_corca": false,
+  "auto_exhaustive_small_param_limit": 6,
+  "auto_target_variants": [
+    {"J_target": 0.00, "u_l2_target": 0.00},
+    {"J_target": 0.05, "u_l2_target": 0.10},
+    {"J_target": 0.10, "u_l2_target": 0.25},
+    {"J_target": 0.25, "u_l2_target": 0.50},
+    {"J_target": 0.50, "u_l2_target": 1.00},
+    {"J_target": 1.00, "u_l2_target": 2.00}
+  ],
+  "auto_max_total_instances": null
+}

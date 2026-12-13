@@ -1,11 +1,15 @@
 import argparse
+import itertools
 import json
 import os
 import hashlib
+import math
 import random
 import time
 import uuid
 from typing import Any, Dict, List, Tuple
+
+from scripts.experiments.exact_eval_cache import ExactFreeFEMCache
 
 
 def _repo_root() -> str:
@@ -29,6 +33,16 @@ def _json_default(o):
 
 def _write_jsonl(f, row: Dict[str, Any]) -> None:
     f.write(json.dumps(row, ensure_ascii=False, default=_json_default) + "\n")
+
+
+def _mean_best_for_label(seed_runs: List[Dict[str, Any]]) -> float:
+    if not seed_runs or not all(run.get("solver_valid") is True for run in seed_runs):
+        return float("inf")
+    try:
+        values = [float(run["best_value"]) for run in seed_runs]
+    except (TypeError, ValueError, KeyError):
+        return float("inf")
+    return sum(values) / len(values) if all(math.isfinite(value) for value in values) else float("inf")
 
 
 def _var_range_stats(lows: List[float], highs: List[float]) -> Dict[str, float]:
@@ -344,6 +358,9 @@ def _objective_expression_for_metric(metric: str, targets: Dict[str, float]) -> 
         tgt = targets.get("u_mean_target")
         if tgt is not None:
             return f"abs(result.get('u_mean', 1e10) - {float(tgt)})"
+    generic_target = targets.get(f"{m}_target")
+    if generic_target is not None:
+        return f"abs(result.get('{m}', 1e10) - {float(generic_target)})"
     return f"result.get('{m}', 1e10)"
 
 
@@ -838,6 +855,12 @@ def _heat_family_v1_generate_instances(cfg: dict, budget: Dict[str, Any], seeds:
         {"name": "min_uniformity_4d", "objective_type": "min", "task_type": "design_optimization", "metric": "tempuniformity", "param_pool": list(param_space.keys()), "dim_choices": [4], "weight": 0.16},
     ]
     weights = [max(1e-9, float(t.get("weight", 1.0))) for t in task_catalog]
+    bucket_ratios = cfg.get("heat_family_target_bucket_ratios") or {"mid": 0.60, "edge": 0.25, "outside": 0.15}
+    r_mid = float(bucket_ratios.get("mid", 0.60))
+    r_edge = float(bucket_ratios.get("edge", 0.25))
+    r_out = float(bucket_ratios.get("outside", 0.15))
+    s = max(1e-12, r_mid + r_edge + r_out)
+    r_mid, r_edge, r_out = r_mid / s, r_edge / s, r_out / s
     rng = random.Random(_stable_int(f"heat_family_v1:{base_seed}"))
     instances: List[Dict[str, Any]] = []
     for _ in range(max(0, count)):
@@ -849,8 +872,16 @@ def _heat_family_v1_generate_instances(cfg: dict, budget: Dict[str, Any], seeds:
             param_ranges[p] = _sample_subrange(rng, float(lo0), float(hi0), wf_lo, wf_hi)
         metric = str(task.get("metric", "efficiency"))
         objective_type = str(task.get("objective_type", "max"))
-        objective_metric = "abs(result.get('tempuniformity', 1e10))" if metric == "tempuniformity" and objective_type != "max" else metric
-        objective_expression = _sns_objective_expr(objective_metric, objective_type)
+        targets: Dict[str, float] = {}
+        bucket = str(task.get("name", "mixed"))
+        if objective_type == "target_matching":
+            tgt_lo, tgt_hi = task.get("target_range") or [0.0, 1.0]
+            target_value, bucket = _sns_sample_target_value(rng, float(tgt_lo), float(tgt_hi), r_mid, r_edge, r_out, 0.20, 0.15, 0.02 * max(1.0, abs(float(tgt_hi) - float(tgt_lo))))
+            targets = {f"{metric}_target": float(target_value)}
+            objective_expression = _sns_objective_expr(metric, objective_type, target_value)
+        else:
+            objective_metric = "abs(result.get('tempuniformity', 1e10))" if metric == "tempuniformity" and objective_type != "max" else metric
+            objective_expression = _sns_objective_expr(objective_metric, objective_type)
         est_ranges = _heat_metric_estimate_ranges(param_ranges)
         constraints = _sns_build_constraints(rng, est_ranges, task.get("constraints") or [])
         c_names, c_types, c_thresholds = _sns_constraint_fields(constraints)
@@ -871,8 +902,8 @@ def _heat_family_v1_generate_instances(cfg: dict, budget: Dict[str, Any], seeds:
             "budget_eval": int(budget.get("max_iterations", 0)),
             "budget_walltime_sec": float(budget.get("time_limit_s", 0.0)),
             "template_name": "thmf",
-            "targets": {},
-            "generation_bucket": str(task.get("name", "mixed")),
+            "targets": targets,
+            "generation_bucket": bucket,
             "family_version": "heat_v1",
             "task_name": str(task.get("name", "mixed")),
             "primary_metric": metric,
@@ -1034,9 +1065,11 @@ def _heat_time_family_v1_generate_instances(cfg: dict, budget: Dict[str, Any], s
             targets = {f"{metric}_target": float(target_value)}
             if metric == "u_mean":
                 targets = {"u_mean_target": float(target_value)}
-            objective_expression = _objective_expression_for_metric(metric, targets)
+            objective_expression = _sns_objective_expr(metric, objective_type, target_value)
         else:
-            objective_expression = _objective_expression_for_metric(metric, {})
+            objective_expression = _sns_objective_expr(metric, objective_type)
+        constraints = _sns_build_constraints(rng, {}, task.get("constraints") or [])
+        c_names, c_types, c_thresholds = _sns_constraint_fields(constraints)
         typed_config = {
             "instance_id": None,
             "physics_domain": "heat",
@@ -1046,11 +1079,11 @@ def _heat_time_family_v1_generate_instances(cfg: dict, budget: Dict[str, Any], s
             "variable_name_json": list(opt_params),
             "var_lower_bound_json": [float(param_ranges[p][0]) for p in opt_params],
             "var_upper_bound_json": [float(param_ranges[p][1]) for p in opt_params],
-            "num_constraints": 0,
-            "constraint_name_json": [],
-            "constraint_type_json": [],
-            "constraint_threshold_json": [],
-            "constraints": [],
+            "num_constraints": len(constraints),
+            "constraint_name_json": c_names,
+            "constraint_type_json": c_types,
+            "constraint_threshold_json": c_thresholds,
+            "constraints": constraints,
             "budget_eval": int(budget.get("max_iterations", 0)),
             "budget_walltime_sec": float(budget.get("time_limit_s", 0.0)),
             "template_name": "ex_heat_time",
@@ -1122,9 +1155,11 @@ def _blackscholes2d_family_v1_generate_instances(cfg: dict, budget: Dict[str, An
             targets = {f"{metric}_target": float(target_value)}
             if metric == "u_mean":
                 targets = {"u_mean_target": float(target_value)}
-            objective_expression = _objective_expression_for_metric(metric, targets)
+            objective_expression = _sns_objective_expr(metric, objective_type, target_value)
         else:
-            objective_expression = _objective_expression_for_metric(metric, {})
+            objective_expression = _sns_objective_expr(metric, objective_type)
+        constraints = _sns_build_constraints(rng, {}, task.get("constraints") or [])
+        c_names, c_types, c_thresholds = _sns_constraint_fields(constraints)
         typed_config = {
             "instance_id": None,
             "physics_domain": "finance",
@@ -1134,11 +1169,11 @@ def _blackscholes2d_family_v1_generate_instances(cfg: dict, budget: Dict[str, An
             "variable_name_json": list(opt_params),
             "var_lower_bound_json": [float(param_ranges[p][0]) for p in opt_params],
             "var_upper_bound_json": [float(param_ranges[p][1]) for p in opt_params],
-            "num_constraints": 0,
-            "constraint_name_json": [],
-            "constraint_type_json": [],
-            "constraint_threshold_json": [],
-            "constraints": [],
+            "num_constraints": len(constraints),
+            "constraint_name_json": c_names,
+            "constraint_type_json": c_types,
+            "constraint_threshold_json": c_thresholds,
+            "constraints": constraints,
             "budget_eval": int(budget.get("max_iterations", 0)),
             "budget_walltime_sec": float(budget.get("time_limit_s", 0.0)),
             "template_name": "ex_blackscholes2d",
@@ -1209,9 +1244,11 @@ def _advection2d_family_v1_generate_instances(cfg: dict, budget: Dict[str, Any],
             targets = {f"{metric}_target": float(target_value)}
             if metric == "u_mean":
                 targets = {"u_mean_target": float(target_value)}
-            objective_expression = _objective_expression_for_metric(metric, targets)
+            objective_expression = _sns_objective_expr(metric, objective_type, target_value)
         else:
-            objective_expression = _objective_expression_for_metric(metric, {})
+            objective_expression = _sns_objective_expr(metric, objective_type)
+        constraints = _sns_build_constraints(rng, {}, task.get("constraints") or [])
+        c_names, c_types, c_thresholds = _sns_constraint_fields(constraints)
         typed_config = {
             "instance_id": None,
             "physics_domain": "fluid",
@@ -1221,17 +1258,192 @@ def _advection2d_family_v1_generate_instances(cfg: dict, budget: Dict[str, Any],
             "variable_name_json": list(opt_params),
             "var_lower_bound_json": [float(param_ranges[p][0]) for p in opt_params],
             "var_upper_bound_json": [float(param_ranges[p][1]) for p in opt_params],
-            "num_constraints": 0,
-            "constraint_name_json": [],
-            "constraint_type_json": [],
-            "constraint_threshold_json": [],
-            "constraints": [],
+            "num_constraints": len(constraints),
+            "constraint_name_json": c_names,
+            "constraint_type_json": c_types,
+            "constraint_threshold_json": c_thresholds,
+            "constraints": constraints,
             "budget_eval": int(budget.get("max_iterations", 0)),
             "budget_walltime_sec": float(budget.get("time_limit_s", 0.0)),
             "template_name": "ex_advection2d",
             "targets": targets,
             "generation_bucket": bucket,
             "family_version": "advection_v1",
+            "task_name": str(task.get("name", "mixed")),
+            "primary_metric": metric,
+        }
+        payload = {
+            "problem_type": problem_type,
+            "opt_params": list(opt_params),
+            "objective_expression": objective_expression,
+            "param_ranges": param_ranges,
+            "budget": {"max_iterations": int(budget.get("max_iterations", 0)), "time_limit_s": float(budget.get("time_limit_s", 0.0))},
+            "seeds": [int(s) for s in seeds],
+            "typed_config_json": typed_config,
+        }
+        instance_id = _make_stable_instance_id_v2(payload)
+        typed_config["instance_id"] = instance_id
+        instances.append({"instance_id": instance_id, "problem_type": problem_type, "opt_params": list(opt_params), "param_ranges": param_ranges, "objective_expression": objective_expression, "typed_config_json": typed_config})
+    return instances
+
+
+def _optimcontrol_inverse_family_v1_generate_instances(cfg: dict, budget: Dict[str, Any], seeds: List[int]) -> List[Dict[str, Any]]:
+    count = int(cfg.get("inverse_family_count", cfg.get("auto_max_total_instances", 200)) or 0)
+    base_seed = int(cfg.get("inverse_family_seed", cfg.get("auto_seed", 0)) or 0)
+    problem_type = str(cfg.get("inverse_family_problem_type", "ex_optimcontrol_inverse_family_v1"))
+    width_frac = cfg.get("inverse_family_width_frac_range") or [0.35, 1.0]
+    wf_lo = float(width_frac[0])
+    wf_hi = float(width_frac[1])
+    param_space = cfg.get("inverse_family_param_space") or {
+        "z0": [0.1, 5.0],
+        "z1": [0.1, 5.0],
+        "z2": [0.1, 5.0],
+    }
+    task_catalog = cfg.get("inverse_family_task_catalog") or [
+        {"name": "calib_u_l2_2d", "objective_type": "target_matching", "task_type": "calibration", "metric": "u_l2", "dim_choices": [2], "target_range": [0.05, 1.5], "weight": 0.20},
+        {"name": "calib_J_2d", "objective_type": "target_matching", "task_type": "calibration", "metric": "J", "dim_choices": [2], "target_range": [0.05, 1.0], "weight": 0.16},
+        {"name": "min_u_l2_3d", "objective_type": "min", "task_type": "design_optimization", "metric": "u_l2", "dim_choices": [3], "weight": 0.16},
+        {"name": "max_u_l2_3d", "objective_type": "max", "task_type": "design_optimization", "metric": "u_l2", "dim_choices": [3], "weight": 0.14},
+        {"name": "min_J_2d_constr", "objective_type": "min", "task_type": "design_optimization", "metric": "J", "dim_choices": [2], "constraints": [{"metric": "u_l2", "type": "<=", "value_range": [0.2, 0.8], "penalty_weight": 1200.0}], "weight": 0.17},
+        {"name": "min_u_l2_2d_constr", "objective_type": "min", "task_type": "design_optimization", "metric": "u_l2", "dim_choices": [2], "constraints": [{"metric": "J", "type": "<=", "value_range": [0.3, 0.8], "penalty_weight": 1200.0}], "weight": 0.17},
+    ]
+    weights = [max(1e-9, float(t.get("weight", 1.0))) for t in task_catalog]
+    bucket_ratios = cfg.get("inverse_family_target_bucket_ratios") or {"mid": 0.60, "edge": 0.25, "outside": 0.15}
+    r_mid = float(bucket_ratios.get("mid", 0.60))
+    r_edge = float(bucket_ratios.get("edge", 0.25))
+    r_out = float(bucket_ratios.get("outside", 0.15))
+    s = max(1e-12, r_mid + r_edge + r_out)
+    r_mid, r_edge, r_out = r_mid / s, r_edge / s, r_out / s
+    rng = random.Random(_stable_int(f"optimcontrol_inverse_family_v1:{base_seed}"))
+    instances: List[Dict[str, Any]] = []
+    for _ in range(max(0, count)):
+        task = rng.choices(task_catalog, weights=weights, k=1)[0]
+        opt_params = _choose_opt_params(rng, list(task.get("param_pool") or list(param_space.keys())), task.get("dim_choices") or [2])
+        param_ranges = {}
+        for p in opt_params:
+            lo0, hi0 = param_space[p]
+            param_ranges[p] = _sample_subrange(rng, float(lo0), float(hi0), wf_lo, wf_hi)
+        metric = str(task.get("metric", "u_l2"))
+        objective_type = str(task.get("objective_type", "target_matching"))
+        targets: Dict[str, float] = {}
+        bucket = str(task.get("name", "mixed"))
+        if objective_type == "target_matching":
+            tgt_lo, tgt_hi = task.get("target_range") or [0.0, 1.0]
+            target_value, bucket = _sns_sample_target_value(rng, float(tgt_lo), float(tgt_hi), r_mid, r_edge, r_out, 0.20, 0.15, 0.05 * max(1.0, abs(float(tgt_hi) - float(tgt_lo))))
+            targets = {f"{metric}_target": float(target_value)}
+            objective_expression = _sns_objective_expr(metric, objective_type, target_value)
+        else:
+            objective_expression = _sns_objective_expr(metric, objective_type)
+        constraints = _sns_build_constraints(rng, {}, task.get("constraints") or [])
+        c_names, c_types, c_thresholds = _sns_constraint_fields(constraints)
+        typed_config = {
+            "instance_id": None,
+            "physics_domain": "control",
+            "task_type": str(task.get("task_type", "calibration")),
+            "objective_type": objective_type,
+            "decision_dim": len(opt_params),
+            "variable_name_json": list(opt_params),
+            "var_lower_bound_json": [float(param_ranges[p][0]) for p in opt_params],
+            "var_upper_bound_json": [float(param_ranges[p][1]) for p in opt_params],
+            "num_constraints": len(constraints),
+            "constraint_name_json": c_names,
+            "constraint_type_json": c_types,
+            "constraint_threshold_json": c_thresholds,
+            "constraints": constraints,
+            "budget_eval": int(budget.get("max_iterations", 0)),
+            "budget_walltime_sec": float(budget.get("time_limit_s", 0.0)),
+            "template_name": "ex_optimcontrol_inverse",
+            "targets": targets,
+            "generation_bucket": bucket,
+            "family_version": "optimcontrol_inverse_v1",
+            "task_name": str(task.get("name", "mixed")),
+            "primary_metric": metric,
+        }
+        payload = {
+            "problem_type": problem_type,
+            "opt_params": list(opt_params),
+            "objective_expression": objective_expression,
+            "param_ranges": param_ranges,
+            "budget": {"max_iterations": int(budget.get("max_iterations", 0)), "time_limit_s": float(budget.get("time_limit_s", 0.0))},
+            "seeds": [int(s) for s in seeds],
+            "typed_config_json": typed_config,
+        }
+        instance_id = _make_stable_instance_id_v2(payload)
+        typed_config["instance_id"] = instance_id
+        instances.append({"instance_id": instance_id, "problem_type": problem_type, "opt_params": list(opt_params), "param_ranges": param_ranges, "objective_expression": objective_expression, "typed_config_json": typed_config})
+    return instances
+
+
+def _vi_obstacle_family_v1_generate_instances(cfg: dict, budget: Dict[str, Any], seeds: List[int]) -> List[Dict[str, Any]]:
+    count = int(cfg.get("obstacle_family_count", cfg.get("auto_max_total_instances", 200)) or 0)
+    base_seed = int(cfg.get("obstacle_family_seed", cfg.get("auto_seed", 0)) or 0)
+    problem_type = str(cfg.get("obstacle_family_problem_type", "ex_vi_obstacle_family_v1"))
+    width_frac = cfg.get("obstacle_family_width_frac_range") or [0.35, 1.0]
+    wf_lo = float(width_frac[0])
+    wf_hi = float(width_frac[1])
+    param_space = cfg.get("obstacle_family_param_space") or {
+        "c": [1.0, 20.0],
+        "gmax": [0.01, 0.2],
+        "f": [0.5, 5.0],
+    }
+    task_catalog = cfg.get("obstacle_family_task_catalog") or [
+        {"name": "calib_u_mean_2d", "objective_type": "target_matching", "task_type": "calibration", "metric": "u_mean", "dim_choices": [2], "target_range": [0.05, 1.0], "weight": 0.16},
+        {"name": "calib_active_frac_2d", "objective_type": "target_matching", "task_type": "calibration", "metric": "active_frac", "dim_choices": [2], "target_range": [0.10, 0.65], "weight": 0.16},
+        {"name": "max_active_frac_3d", "objective_type": "max", "task_type": "design_optimization", "metric": "active_frac", "dim_choices": [3], "weight": 0.16},
+        {"name": "min_cpu_2d", "objective_type": "min", "task_type": "design_optimization", "metric": "cpu", "dim_choices": [2], "weight": 0.14},
+        {"name": "max_u_max_3d", "objective_type": "max", "task_type": "design_optimization", "metric": "u_max", "dim_choices": [3], "weight": 0.14},
+        {"name": "max_active_frac_2d_constr", "objective_type": "max", "task_type": "design_optimization", "metric": "active_frac", "dim_choices": [2], "constraints": [{"metric": "cpu", "type": "<=", "value_range": [0.4, 0.9], "penalty_weight": 1200.0}], "weight": 0.12},
+        {"name": "min_u_min_3d_constr", "objective_type": "min", "task_type": "design_optimization", "metric": "u_min", "dim_choices": [3], "constraints": [{"metric": "u_max", "type": "<=", "value_range": [1.0, 2.0], "penalty_weight": 1200.0}], "weight": 0.12},
+    ]
+    weights = [max(1e-9, float(t.get("weight", 1.0))) for t in task_catalog]
+    bucket_ratios = cfg.get("obstacle_family_target_bucket_ratios") or {"mid": 0.60, "edge": 0.25, "outside": 0.15}
+    r_mid = float(bucket_ratios.get("mid", 0.60))
+    r_edge = float(bucket_ratios.get("edge", 0.25))
+    r_out = float(bucket_ratios.get("outside", 0.15))
+    s = max(1e-12, r_mid + r_edge + r_out)
+    r_mid, r_edge, r_out = r_mid / s, r_edge / s, r_out / s
+    rng = random.Random(_stable_int(f"vi_obstacle_family_v1:{base_seed}"))
+    instances: List[Dict[str, Any]] = []
+    for _ in range(max(0, count)):
+        task = rng.choices(task_catalog, weights=weights, k=1)[0]
+        opt_params = _choose_opt_params(rng, list(task.get("param_pool") or list(param_space.keys())), task.get("dim_choices") or [2])
+        param_ranges = {}
+        for p in opt_params:
+            lo0, hi0 = param_space[p]
+            param_ranges[p] = _sample_subrange(rng, float(lo0), float(hi0), wf_lo, wf_hi)
+        metric = str(task.get("metric", "u_mean"))
+        objective_type = str(task.get("objective_type", "target_matching"))
+        targets: Dict[str, float] = {}
+        bucket = str(task.get("name", "mixed"))
+        if objective_type == "target_matching":
+            tgt_lo, tgt_hi = task.get("target_range") or [0.0, 1.0]
+            target_value, bucket = _sns_sample_target_value(rng, float(tgt_lo), float(tgt_hi), r_mid, r_edge, r_out, 0.20, 0.15, 0.05 * max(1.0, abs(float(tgt_hi) - float(tgt_lo))))
+            targets = {f"{metric}_target": float(target_value)}
+            objective_expression = _sns_objective_expr(metric, objective_type, target_value)
+        else:
+            objective_expression = _sns_objective_expr(metric, objective_type)
+        constraints = _sns_build_constraints(rng, {}, task.get("constraints") or [])
+        c_names, c_types, c_thresholds = _sns_constraint_fields(constraints)
+        typed_config = {
+            "instance_id": None,
+            "physics_domain": "fluid",
+            "task_type": str(task.get("task_type", "calibration")),
+            "objective_type": objective_type,
+            "decision_dim": len(opt_params),
+            "variable_name_json": list(opt_params),
+            "var_lower_bound_json": [float(param_ranges[p][0]) for p in opt_params],
+            "var_upper_bound_json": [float(param_ranges[p][1]) for p in opt_params],
+            "num_constraints": len(constraints),
+            "constraint_name_json": c_names,
+            "constraint_type_json": c_types,
+            "constraint_threshold_json": c_thresholds,
+            "constraints": constraints,
+            "budget_eval": int(budget.get("max_iterations", 0)),
+            "budget_walltime_sec": float(budget.get("time_limit_s", 0.0)),
+            "template_name": "ex_vi_obstacle",
+            "targets": targets,
+            "generation_bucket": bucket,
+            "family_version": "vi_obstacle_v1",
             "task_name": str(task.get("name", "mixed")),
             "primary_metric": metric,
         }
@@ -1685,10 +1897,13 @@ def _auto_build_instances(problem_types: Dict[str, dict], cfg: dict) -> List[Dic
     sizes = cfg.get("auto_opt_param_sizes") or [1, 2, 3]
     sizes = [int(s) for s in sizes if int(s) > 0]
     targets = cfg.get("auto_targets") or {"keff": 1.0}
+    target_variants = cfg.get("auto_target_variants") or [targets]
+    target_variants = [tv for tv in target_variants if isinstance(tv, dict)] or [targets]
     base_seed = int(cfg.get("auto_seed", 0))
     include_corca = bool(cfg.get("auto_include_corca", False))
     shard_count = int(cfg.get("shard_count", 1) or 1)
     shard_index = int(cfg.get("shard_index", 0) or 0)
+    exhaustive_small_limit = int(cfg.get("auto_exhaustive_small_param_limit", 6) or 6)
 
     instances: List[Dict[str, Any]] = []
     seen = set()
@@ -1720,17 +1935,41 @@ def _auto_build_instances(problem_types: Dict[str, dict], cfg: dict) -> List[Dic
         local_rng.shuffle(params)
         local_rng.shuffle(objectives)
 
-        for i in range(per_problem):
-            sz = sizes[i % len(sizes)]
-            sz = min(sz, len(params))
-            if sz <= 0:
-                continue
-            start = (i * sz) % len(params)
-            opt_params = params[start : start + sz]
-            if len(opt_params) < sz:
-                opt_params = local_rng.sample(params, sz)
-            metric = objectives[i % len(objectives)]
-            expr = _objective_expression_for_metric(metric, targets)
+        use_exhaustive_small = len(params) <= exhaustive_small_limit
+        param_variants: List[Tuple[str, ...]] = []
+        if use_exhaustive_small:
+            for sz in sizes:
+                sz = min(sz, len(params))
+                if sz <= 0:
+                    continue
+                for combo in itertools.permutations(params, sz):
+                    param_variants.append(tuple(combo))
+            local_rng.shuffle(param_variants)
+
+        candidates: List[Tuple[List[str], str]] = []
+        if use_exhaustive_small and param_variants:
+            for metric in objectives:
+                for target_variant in target_variants:
+                    expr = _objective_expression_for_metric(metric, target_variant)
+                    for combo in param_variants:
+                        candidates.append((list(combo), expr))
+            local_rng.shuffle(candidates)
+        else:
+            for i in range(per_problem):
+                sz = sizes[i % len(sizes)]
+                sz = min(sz, len(params))
+                if sz <= 0:
+                    continue
+                start = (i * sz) % len(params)
+                opt_params = params[start : start + sz]
+                if len(opt_params) < sz:
+                    opt_params = local_rng.sample(params, sz)
+                metric = objectives[i % len(objectives)]
+                target_variant = target_variants[i % len(target_variants)]
+                expr = _objective_expression_for_metric(metric, target_variant)
+                candidates.append((list(opt_params), expr))
+
+        for opt_params, expr in candidates:
             key = (problem_type, tuple(opt_params), expr)
             if key in seen:
                 continue
@@ -1744,6 +1983,8 @@ def _auto_build_instances(problem_types: Dict[str, dict], cfg: dict) -> List[Dic
                     "objective_expression": expr,
                 }
             )
+            if len([inst for inst in instances if inst["problem_type"] == problem_type]) >= per_problem:
+                break
 
     max_total = cfg.get("auto_max_total_instances")
     if max_total is not None:
@@ -1766,6 +2007,12 @@ def _run_one(
 ) -> Dict[str, Any]:
     iteration_history: List[Dict[str, Any]] = []
     walltime_acc = 0.0
+    evaluation_budget = int(getattr(algo_lib, "max_iterations", 0) or 0)
+    budget_reached = False
+
+    class EvaluationBudgetReached(Exception):
+        pass
+
     analysis_config = {
         "problem_type": problem_type,
         "objective_type": "expression",
@@ -1778,10 +2025,14 @@ def _run_one(
     }
 
     def objective_function(params_list: List[float]) -> float:
-        nonlocal walltime_acc
+        nonlocal walltime_acc, budget_reached
+        if evaluation_budget > 0 and len(iteration_history) >= evaluation_budget:
+            budget_reached = True
+            raise EvaluationBudgetReached("Evaluation budget reached")
         params_dict = {name: value for name, value in zip(opt_params, params_list)}
         
         t0 = time.time()
+        cache_hit = False
         if problem_type == "corca_state":
             bore_l, bore_r = 0, 2000
             bore_steps = 10
@@ -1834,6 +2085,7 @@ def _run_one(
                 pass
         else:
             result = simulator.run_simulation(template_name, params_dict)
+            cache_hit = bool(getattr(simulator, "last_cache_hit", False))
             eval_time = time.time() - t0
             try:
                 walltime_acc += float(eval_time)
@@ -1863,6 +2115,7 @@ def _run_one(
                 "eval_time_sec": float(eval_time),
                 "walltime_from_start_sec": float(walltime_acc),
                 "solver_status": solver_status,
+                **({"cache_hit": cache_hit} if isinstance(simulator, ExactFreeFEMCache) else {}),
                 "result": result,
             }
         )
@@ -1887,12 +2140,18 @@ def _run_one(
     else:
         algo_res = {"success": False, "message": f"未知优化器: {optimizer}"}
 
+    if not any(ev.get("solver_status") == "ok" for ev in iteration_history):
+        algo_res["success"] = False
+        algo_res["best_value"] = None
+        algo_res["message"] = "No successful simulator evaluation; " + str(algo_res.get("message", ""))
+
     exec_time = time.time() - start
     result_data = {
         "optimizer": optimizer,
         "method": method,
         "seed": int(seed),
         "execution_time": float(exec_time),
+        "budget_reached": budget_reached,
         "iteration_history": iteration_history,
         "analysis_config": analysis_config,
         **algo_res,
@@ -1914,6 +2173,7 @@ def main() -> int:
     time_limit_s = float(budget.get("time_limit_s", 60))
     resume = bool(cfg.get("resume", False))
     stable_ids = bool(cfg.get("stable_instance_ids", False))
+    exact_cache = bool(cfg.get("enable_exact_eval_cache", False))
     shard_count = int(cfg.get("shard_count", 1) or 1)
     shard_index = int(cfg.get("shard_index", 0) or 0)
 
@@ -1969,6 +2229,10 @@ def main() -> int:
             instances = _blackscholes2d_family_v1_generate_instances(cfg, budget, seeds)
         elif auto_mode in {"ex_advection2d_family_v1", "advection_family_v1"}:
             instances = _advection2d_family_v1_generate_instances(cfg, budget, seeds)
+        elif auto_mode in {"ex_optimcontrol_inverse_family_v1", "optimcontrol_inverse_family_v1", "inverse_family_v1"}:
+            instances = _optimcontrol_inverse_family_v1_generate_instances(cfg, budget, seeds)
+        elif auto_mode in {"ex_vi_obstacle_family_v1", "vi_obstacle_family_v1", "obstacle_family_v1"}:
+            instances = _vi_obstacle_family_v1_generate_instances(cfg, budget, seeds)
         else:
             import sys
             sys.path.append(_repo_root())
@@ -2041,6 +2305,21 @@ def main() -> int:
     algo_lib.time_limit = time_limit_s
 
     simulator_cache: Dict[str, Any] = {}
+    if not generate_only:
+        for template in ("ex_vi_obstacle", "ex_optimcontrol_inverse"):
+            if not any(
+                (pc.get_problem_config(str(inst.get("problem_type", ""))) or {}).get("template_name") == template
+                for inst in instances
+            ):
+                continue
+            simulator = simulator_cache.setdefault("freefem", SimulatorFactory.create_simulator("freefem"))
+            probe = simulator.run_simulation(template, {})
+            if not probe.get("success") or not any(
+                isinstance(value, (int, float)) and not isinstance(value, bool)
+                for key, value in probe.items() if key != "success"
+            ):
+                raise RuntimeError(f"FreeFEM preflight failed for {template}: {probe}")
+
     history = OptimizationHistory(
         db_path=os.path.join(args.out_dir, "optimization_history.db"),
         runs_dir=os.path.join(args.out_dir, "runs"),
@@ -2279,6 +2558,16 @@ def main() -> int:
 
             candidate_results = []
             run_summaries_for_instance: List[Dict[str, Any]] = []
+            run_simulator = simulator
+            constraint_specs = typed_cfg.get("constraints") or []
+            time_dependent_terms = ("cpu", "time", "duration", "elapsed")
+            cache_expression = (objective_expression + json.dumps(constraint_specs, default=str)).lower()
+            if (
+                exact_cache
+                and sim_type == "freefem"
+                and not any(term in cache_expression for term in time_dependent_terms)
+            ):
+                run_simulator = ExactFreeFEMCache(simulator)
             for cand in candidates:
                 optimizer = cand.get("optimizer")
                 method = cand.get("method")
@@ -2292,7 +2581,7 @@ def main() -> int:
                         continue
                     typed_cfg_run = inst.get("typed_config_json") if isinstance(inst.get("typed_config_json"), dict) else {}
                     res = _run_one(
-                        simulator=simulator,
+                        simulator=run_simulator,
                         algo_lib=algo_lib,
                         problem_type=problem_type,
                         template_name=template_name,
@@ -2311,7 +2600,14 @@ def main() -> int:
                     assigned_eval = int(max_iterations)
                     assigned_time = float(time_limit_s)
                     run_status = "success" if bool(res.get("success", False)) else "fail"
-                    termination_reason = "budget" if run_status == "success" else "crash"
+                    termination_reason = (
+                        "budget" if res.get("budget_reached")
+                        else "completed" if run_status == "success"
+                        else "solver_failure" if not any(
+                            ev.get("solver_status") == "ok" for ev in res.get("iteration_history", [])
+                        )
+                        else "optimizer_failure"
+                    )
                     _write_jsonl(
                         or_f,
                         {
@@ -2340,7 +2636,7 @@ def main() -> int:
                         except Exception:
                             loss_f = float("inf")
                         feas = bool(ev.get("feasible_flag", False))
-                        if loss_f < best_loss:
+                        if ev.get("solver_status") == "ok" and loss_f < best_loss:
                             best_loss = loss_f
                             best_idx = i
                         if feas and loss_f < best_feas:
@@ -2361,6 +2657,7 @@ def main() -> int:
                                 "eval_time_sec": ev.get("eval_time_sec"),
                                 "walltime_from_start_sec": ev.get("walltime_from_start_sec"),
                                 "solver_status": ev.get("solver_status"),
+                                **({"cache_hit": bool(ev["cache_hit"])} if "cache_hit" in ev else {}),
                                 "is_new_best": bool(best_idx == i),
                                 "is_new_best_feasible": bool(best_feas_idx == i),
                             },
@@ -2405,7 +2702,11 @@ def main() -> int:
                         "evals_to_first_feasible": int(evals_to_first_feasible) if evals_to_first_feasible is not None else None,
                         "walltime_to_first_feasible": walltime_to_first_feasible,
                         "num_evals": int(n_evals),
-                        "anytime_auc": anytime_auc,
+                        **({
+                            "num_cache_hits": sum(bool(ev.get("cache_hit", False)) for ev in it_hist),
+                            "num_freefem_calls": sum(not bool(ev.get("cache_hit", False)) for ev in it_hist),
+                        } if isinstance(run_simulator, ExactFreeFEMCache) else {}),
+                        "anytime_auc": anytime_auc if best_idx is not None else None,
                         "final_constraint_violation": final_violation,
                         "min_constraint_violation": min_violation,
                         "rank_within_instance": None,
@@ -2425,7 +2726,8 @@ def main() -> int:
                         "optimizer": optimizer,
                         "method": method,
                         "success": bool(res.get("success", False)),
-                        "best_value": res.get("best_value"),
+                        "solver_valid": best_idx is not None,
+                        "best_value": float(best_loss) if best_idx is not None else None,
                         "iterations": res.get("iterations", 0),
                         "execution_time": res.get("execution_time", 0.0),
                     }
@@ -2435,13 +2737,7 @@ def main() -> int:
                         existing_runs[existing_key] = res_record
 
                 successes = [r for r in seed_runs if r.get("success")]
-                if successes:
-                    try:
-                        mean_best = sum(float(r.get("best_value")) for r in successes) / float(len(successes))
-                    except Exception:
-                        mean_best = float("inf")
-                else:
-                    mean_best = float("inf")
+                mean_best = _mean_best_for_label(seed_runs)
                 try:
                     mean_time = sum(float(r.get("execution_time", 0.0)) for r in seed_runs) / float(len(seed_runs))
                 except Exception:
@@ -2454,6 +2750,10 @@ def main() -> int:
                     "seeds": seeds,
                     "runs": seed_runs,
                     "success_rate": (len(successes) / float(len(seed_runs))) if seed_runs else 0.0,
+                    "valid_run_rate": (
+                        sum(run.get("solver_valid") is True for run in seed_runs) / len(seed_runs)
+                        if seed_runs else 0.0
+                    ),
                     "mean_best_value": mean_best,
                     "mean_execution_time": mean_time,
                 }

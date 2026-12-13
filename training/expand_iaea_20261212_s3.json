@@ -1,0 +1,57 @@
+{
+  "auto": true,
+  "auto_mode": "iaea_family_v1",
+  "iaea_family_count": 40,
+  "iaea_family_seed": 20261212,
+  "resume": true,
+  "stable_instance_ids": true,
+  "budget": {
+    "max_iterations": 30,
+    "time_limit_s": 90.0
+  },
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "candidates": [
+    {
+      "optimizer": "SciPy",
+      "method": "DE"
+    },
+    {
+      "optimizer": "SciPy",
+      "method": "Powell"
+    },
+    {
+      "optimizer": "SciPy",
+      "method": "Nelder-Mead"
+    },
+    {
+      "optimizer": "Optuna",
+      "method": "TPE"
+    },
+    {
+      "optimizer": "Optuna",
+      "method": "CMA-ES"
+    },
+    {
+      "optimizer": "Hyperopt",
+      "method": "TPE"
+    },
+    {
+      "optimizer": "Hyperopt",
+      "method": "Random"
+    },
+    {
+      "optimizer": "Nevergrad",
+      "method": "NGOpt"
+    },
+    {
+      "optimizer": "Nevergrad",
+      "method": "PSO"
+    }
+  ],
+  "shard_count": 10,
+  "shard_index": 3
+}

@@ -324,7 +324,7 @@ def main():
     ap.add_argument("--fd_eps", type=float, default=1e-3)
     ap.add_argument("--thresholds", nargs="+", type=float, default=[0.1, 0.02, 0.005])
     ap.add_argument("--amortized_m_values", nargs="+", type=int, default=[1, 5, 20])
-    ap.add_argument("--random_direction_steps", nargs="+", type=float, default=[0.05, 0.1, 0.2, 0.4, 0.8, 1.6])
+    ap.add_argument("--random_direction_steps", nargs="+", type=float, default=[0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2])
     args = ap.parse_args()
     out = {"config": vars(args), "suite": run_suite(args)}
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)

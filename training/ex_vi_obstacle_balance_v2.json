@@ -1,0 +1,36 @@
+{
+  "auto": true,
+  "resume": true,
+  "stable_instance_ids": true,
+  "budget": {
+    "max_iterations": 30,
+    "time_limit_s": 90.0
+  },
+  "seeds": [0, 1, 2],
+  "candidates": [
+    {"optimizer": "SciPy", "method": "DE"},
+    {"optimizer": "SciPy", "method": "Powell"},
+    {"optimizer": "SciPy", "method": "Nelder-Mead"},
+    {"optimizer": "Optuna", "method": "TPE"},
+    {"optimizer": "Optuna", "method": "CMA-ES"},
+    {"optimizer": "Hyperopt", "method": "TPE"},
+    {"optimizer": "Hyperopt", "method": "Random"},
+    {"optimizer": "Nevergrad", "method": "NGOpt"},
+    {"optimizer": "Nevergrad", "method": "PSO"}
+  ],
+  "auto_seed": 11,
+  "auto_instances_per_problem": 360,
+  "auto_opt_param_sizes": [1, 2, 3],
+  "auto_include_problem_types": ["ex_vi_obstacle"],
+  "auto_exclude_problem_types": ["colorbar"],
+  "auto_include_corca": false,
+  "auto_exhaustive_small_param_limit": 6,
+  "auto_target_variants": [
+    {"err_target": 0.01, "active_frac_target": 0.10, "u_mean_target": 0.0, "u_max_target": 0.5, "u_min_target": 0.0, "iters_target": 8.0, "cpu_target": 0.20},
+    {"err_target": 0.03, "active_frac_target": 0.20, "u_mean_target": 0.25, "u_max_target": 1.0, "u_min_target": -0.25, "iters_target": 12.0, "cpu_target": 0.35},
+    {"err_target": 0.05, "active_frac_target": 0.35, "u_mean_target": 0.5, "u_max_target": 1.5, "u_min_target": -0.5, "iters_target": 16.0, "cpu_target": 0.50},
+    {"err_target": 0.08, "active_frac_target": 0.50, "u_mean_target": 0.75, "u_max_target": 2.0, "u_min_target": -0.75, "iters_target": 20.0, "cpu_target": 0.75},
+    {"err_target": 0.12, "active_frac_target": 0.65, "u_mean_target": 1.0, "u_max_target": 2.5, "u_min_target": -1.0, "iters_target": 24.0, "cpu_target": 1.00}
+  ],
+  "auto_max_total_instances": null
+}

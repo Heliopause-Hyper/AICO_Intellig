@@ -1,0 +1,24 @@
+{
+  "auto": true,
+  "auto_mode": "ex_heat_time_family_v1",
+  "heat_time_family_count": 2,
+  "heat_time_family_seed": 73,
+  "resume": false,
+  "stable_instance_ids": true,
+  "budget": {
+    "max_iterations": 30,
+    "time_limit_s": 90.0
+  },
+  "seeds": [0, 1, 2],
+  "candidates": [
+    {"optimizer": "SciPy", "method": "DE"},
+    {"optimizer": "SciPy", "method": "Powell"},
+    {"optimizer": "SciPy", "method": "Nelder-Mead"},
+    {"optimizer": "Optuna", "method": "TPE"},
+    {"optimizer": "Optuna", "method": "CMA-ES"},
+    {"optimizer": "Hyperopt", "method": "TPE"},
+    {"optimizer": "Hyperopt", "method": "Random"},
+    {"optimizer": "Nevergrad", "method": "NGOpt"},
+    {"optimizer": "Nevergrad", "method": "PSO"}
+  ]
+}

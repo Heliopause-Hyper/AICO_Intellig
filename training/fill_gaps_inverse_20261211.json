@@ -1,0 +1,29 @@
+{
+  "auto": true,
+  "auto_mode": "ex_optimcontrol_inverse_family_v1",
+  "inverse_family_count": 40,
+  "inverse_family_seed": 20261211,
+  "inverse_family_task_catalog": [
+    {"name": "calib_u_l2_2d", "objective_type": "target_matching", "task_type": "calibration", "metric": "u_l2", "dim_choices": [2], "target_range": [0.05, 1.5], "weight": 0.20},
+    {"name": "calib_J_2d", "objective_type": "target_matching", "task_type": "calibration", "metric": "J", "dim_choices": [2], "target_range": [0.05, 1.0], "weight": 0.16},
+    {"name": "min_u_l2_3d", "objective_type": "min", "task_type": "design_optimization", "metric": "u_l2", "dim_choices": [3], "weight": 0.16},
+    {"name": "max_u_l2_3d", "objective_type": "max", "task_type": "design_optimization", "metric": "u_l2", "dim_choices": [3], "weight": 0.14},
+    {"name": "min_J_2d_constr", "objective_type": "min", "task_type": "design_optimization", "metric": "J", "dim_choices": [2], "constraints": [{"metric": "u_l2", "type": "<=", "value_range": [0.2, 0.8], "penalty_weight": 1200.0}], "weight": 0.17},
+    {"name": "min_u_l2_2d_constr", "objective_type": "min", "task_type": "design_optimization", "metric": "u_l2", "dim_choices": [2], "constraints": [{"metric": "J", "type": "<=", "value_range": [0.3, 0.8], "penalty_weight": 1200.0}], "weight": 0.17}
+  ],
+  "resume": true,
+  "stable_instance_ids": true,
+  "budget": {"max_iterations": 30, "time_limit_s": 90.0},
+  "seeds": [0, 1, 2],
+  "candidates": [
+    {"optimizer": "SciPy", "method": "DE"},
+    {"optimizer": "SciPy", "method": "Powell"},
+    {"optimizer": "SciPy", "method": "Nelder-Mead"},
+    {"optimizer": "Optuna", "method": "TPE"},
+    {"optimizer": "Optuna", "method": "CMA-ES"},
+    {"optimizer": "Hyperopt", "method": "TPE"},
+    {"optimizer": "Hyperopt", "method": "Random"},
+    {"optimizer": "Nevergrad", "method": "NGOpt"},
+    {"optimizer": "Nevergrad", "method": "PSO"}
+  ]
+}
