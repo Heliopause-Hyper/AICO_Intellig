@@ -34,3 +34,20 @@ python3 -m scripts.experiments.structure_study.audit_data --extra results/expans
 ```bash
 python3 -B -m unittest discover -s tests -p test_structure_audit.py -v
 ```
+
+## E1 / E2 补充批离线分析
+
+在仓库根目录传入服务器本次补充审计生成的 JSON。无需重跑审计或启动仿真。
+
+```bash
+python3 -m scripts.experiments.structure_study.study results/structure_study/audit_20261213_151430/audit.json
+```
+
+程序只读取审计标记为 supplement 且位于 results/expansion_20261110_budget30 下的实验。按每个实验的 problem_instance、optimizer_run、run_summary、iteration_event 重建九算法和两算法样本。配置与审计相同，种子为 0/1/2。按家族及实例编号去重，不跨实验拼接。若存在冲突元数据或多个完整块，则排除并在 diagnostics.json 中计数。墙钟上限在一个块内相同，跨块分布另列。核对新旧样本数后再解读结果。
+
+- summary.txt 汇总各算法短运行数、记录的终止原因及留出结果。终止标记 unknown 代表缺字段，不能推定早停原因。无有效可行解的运行也保留。
+- performance_and_search.csv 在九算法样本上分别按家族（task 为 *）和任务分组。参照 run_pool9_factorial.py 的有界损失，取预算内最低可行损失 L，分数为 0.5 + atan(L)/π，无有效可行解记 1。提前停止后沿用最后的最好可行值。loss_5/10/20/30 是该分数均值。best_at 仅对找到可行解的运行取平均。axis_fraction 是相邻记录只改变一个归一化坐标（阈值 1e-10）的比例；step_length 为相邻记录的归一化欧氏距离；repeat_fraction 是单次运行内精确重复的点数占比。运动统计排除坐标不全的轨迹，分母见 movement_runs。种群算法的相邻提交顺序不能解释成一个粒子的运动轨迹。
+- powell_vs_nm.csv 独立使用配对齐全的实例，gain_powell 为 Nelder-Mead 减 Powell 的分数。按三个种子判断同向、冲突或含并列，1e-10 只用于判断数值并列，不代表工程上重要的差异。重复轨迹不能当独立证据。
+- holdout.csv 做两个探索性对照。box5 将同家族相同具名输入区间按哈希分为五折，缺少区间时退回实例编号。它不能识别所有共享物理来源的派生任务。lofo 留完整家族。固定算法在每个训练折按家族等权选择。候选规则按目标类型和有无约束分组，训练组少于 20 例时沿用固定算法，否则用组内家族等权最优算法。各实例先平均三个种子，再按家族汇总。gain 为固定算法分数减规则分数，harm 为变差比例，changed 为换用其他算法比例。
+
+上述分数依赖物理量单位。收益不是百分比，不能解释为实际提速或统计显著性。分析使用历史记录，不拟合六维物理代理，不将本轮数据并入 training。
