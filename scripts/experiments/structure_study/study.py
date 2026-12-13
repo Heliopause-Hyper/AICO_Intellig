@@ -52,7 +52,7 @@ def trace(events, meta, run):
     return result
 
 
-def read_bundle(root, bundle, issues):
+def read_bundle(root, bundle, issues, details=False):
     """Rebuild complete blocks within one bundle. Never splice partial repeats."""
     tables = audit.tables(root, bundle)
     lookup = {}
@@ -103,6 +103,16 @@ def read_bundle(root, bundle, issues):
             issues["broken_sequence"] += 1
             continue
         block[cell] = trace(seq, m, run)
+        if details:
+            points = [e.get("x_json") for e in seq]
+            best_at = block[cell]["best_at"]
+            block[cell].update(run_id=rid, raw_best=seq[best_at-1]["loss_value"] if best_at else None)
+            if all(isinstance(x, list) and x and len(x) == m.get("decision_dim")
+                   and all(audit.finite(v) for v in x) for x in points):
+                points = [tuple(map(float, x)) for x in points]
+                block[cell]["input_hash"] = hashlib.sha256(repr(points).encode()).hexdigest()
+                if len(points) >= 20:
+                    block[cell]["hash_20"] = hashlib.sha256(repr(points[:20]).encode()).hexdigest()
     for (iid, wall), block in blocks.items():
         m = lookup["problem_instance"][iid]
         family = m.get("template_name") or m.get("problem_type") or "unknown"
@@ -117,7 +127,8 @@ def read_bundle(root, bundle, issues):
                 box = sorted(zip(names, map(float, lo), map(float, hi)))
         group = json.dumps([family, box or iid], sort_keys=True)
         fold = int(hashlib.sha256(group.encode()).hexdigest(), 16) % 5
-        yield dict(family=family, iid=iid, wall=wall, fold=fold, box_known=bool(box),
+        extra = dict(meta=m, bundle=bundle, box_id=hashlib.sha256(group.encode()).hexdigest()) if details else {}
+        yield dict(family=family, iid=iid, wall=wall, fold=fold, box_known=bool(box), **extra,
                    objective=m.get("objective_type") or "unknown",
                    constrained=str(bool(m.get("num_constraints"))) if "num_constraints" in m else "unknown",
                    task=task.get("task_name") or m.get("objective_type") or "unknown",
@@ -222,7 +233,7 @@ def write_csv(path, rows):
             writer.writerows(rows)
 
 
-def study(report, out, root=audit.ROOT):
+def load_cohort(report, root, details=False):
     config = audit.read(report)
     if (config["budget"] != BUDGET or config["seeds"] != list(SEEDS)
             or tuple(config["pool"]) != POOL or config.get("family_filter")):
@@ -236,7 +247,7 @@ def study(report, out, root=audit.ROOT):
     for p in bundles:
         print(p, file=sys.stderr, flush=True)
         issues[str(p)] = Counter()
-        candidates.extend(read_bundle(root, p, issues[str(p)]))
+        candidates.extend(read_bundle(root, p, issues[str(p)], details))
     skipped = {"pool9": Counter(), "pair": Counter()}
     data = cohort(candidates, POOL, skipped["pool9"])
     pairs = cohort(candidates, audit.PAIR, skipped["pair"])
@@ -245,6 +256,11 @@ def study(report, out, root=audit.ROOT):
     actual = Counter(r["family"] for r in data)
     ref = config["distinct_instances"]["supplement"]
     expected = {f: c["pool9_linked"] for f, c in ref.items() if c.get("pool9_linked")}
+    return data, pairs, issues, skipped, actual, expected
+
+
+def study(report, out, root=audit.ROOT):
+    data, pairs, issues, skipped, actual, expected = load_cohort(report, root)
     comparison = list(evaluate(data))
     stats = list(describe(data, POOL))
     lines = [f"九算法 {len(data)} 例，Powell/Nelder-Mead {len(pairs)} 例。"]
