@@ -14,14 +14,17 @@ class ExactFreeFEMCache:
 
     def run_simulation(self, template_name, params):
         self.last_cache_hit = False
+        # 超时属于调用选项，不影响仿真结果：不参与缓存键，但需透传给底层求解器。
+        call_opts = {k: params[k] for k in ("__timeout_s", "timeout_s") if k in params}
+        sim_params = {k: v for k, v in params.items() if k not in call_opts}
         try:
-            if set(params) & {"__figprefix", "figprefix", "__ff_args", "__timeout_s", "timeout_s"}:
+            if set(sim_params) & {"__figprefix", "figprefix", "__ff_args"}:
                 raise ValueError("FreeFEM call options are not cacheable")
             key = (
                 template_name,
-                tuple(sorted((name, float(value).hex()) for name, value in params.items())),
+                tuple(sorted((name, float(value).hex()) for name, value in sim_params.items())),
             )
-            if not all(math.isfinite(float(value)) for value in params.values()):
+            if not all(math.isfinite(float(value)) for value in sim_params.values()):
                 key = None
         except (TypeError, ValueError, OverflowError):
             key = None
@@ -32,7 +35,9 @@ class ExactFreeFEMCache:
             return deepcopy(self.results[key])
 
         self.solver_calls += 1
-        result = self.simulator.run_simulation(template_name, params)
+        call_params = dict(sim_params)
+        call_params.update(call_opts)
+        result = self.simulator.run_simulation(template_name, call_params)
         if (
             key is not None
             and isinstance(result, dict)

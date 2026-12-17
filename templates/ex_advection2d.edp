@@ -39,8 +39,11 @@ u = amp * exp(-((x-x0)^2 + (y-y0)^2) / (2.0*sigma^2));
 uold = u;
 
 real cpu0 = clock();
-for (real t = 0.0; t < T; t += dt) {
-    u = convect([a, b], dt, uold);
+real dtAbs = abs(dt);
+int nsteps = (dtAbs > 0.0) ? int(ceil(abs(T) / dtAbs)) : 1;
+if (nsteps < 1) nsteps = 1;
+for (int s = 0; s < nsteps; s++) {
+    u = convect([a, b], dtAbs, uold);
     uold = u;
 }
 real cpuUsed = clock() - cpu0;

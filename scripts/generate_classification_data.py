@@ -12,6 +12,17 @@ from typing import Any, Dict, List, Tuple
 from scripts.experiments.exact_eval_cache import ExactFreeFEMCache
 
 
+# 单次仿真调用的硬超时（秒）。用于兜底求解器死循环等异常，
+# 避免单个评估永久卡死拖住整个作业。
+DEFAULT_SIM_TIMEOUT_S = 600.0
+
+
+def _is_freefem_simulation(simulator) -> bool:
+    """判断（可能被缓存包裹的）仿真器底层是否为 FreeFEM。"""
+    inner = getattr(simulator, "simulator", simulator)
+    return type(inner).__name__ == "FreeFEMSimulator"
+
+
 def _repo_root() -> str:
     return os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     
@@ -2029,7 +2040,26 @@ def _run_one(
         if evaluation_budget > 0 and len(iteration_history) >= evaluation_budget:
             budget_reached = True
             raise EvaluationBudgetReached("Evaluation budget reached")
-        params_dict = {name: value for name, value in zip(opt_params, params_list)}
+        # 将候选点裁剪到实例参数边界内。部分算法（如 SciPy COBYLA/Powell、
+        # dual_annealing）不受硬边界约束，可能提出越界点（例如 dt<0），
+        # 从而让底层求解器进入非预期状态。这里做统一兜底。
+        clipped_params = []
+        for name, value in zip(opt_params, params_list):
+            try:
+                value = float(value)
+            except Exception:
+                value = float("nan")
+            lo_hi = param_ranges.get(name)
+            if lo_hi is not None:
+                try:
+                    lo, hi = float(lo_hi[0]), float(lo_hi[1])
+                    if value != value:  # NaN
+                        value = 0.5 * (lo + hi)
+                    value = min(max(value, lo), hi)
+                except Exception:
+                    pass
+            clipped_params.append(value)
+        params_dict = {name: value for name, value in zip(opt_params, clipped_params)}
         
         t0 = time.time()
         cache_hit = False
@@ -2084,6 +2114,8 @@ def _run_one(
             except Exception:
                 pass
         else:
+            if _is_freefem_simulation(simulator):
+                params_dict["__timeout_s"] = DEFAULT_SIM_TIMEOUT_S
             result = simulator.run_simulation(template_name, params_dict)
             cache_hit = bool(getattr(simulator, "last_cache_hit", False))
             eval_time = time.time() - t0
